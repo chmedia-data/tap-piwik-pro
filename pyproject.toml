@@ -1,0 +1,143 @@
+[project]
+name = "tap-piwik-pro"
+version = "0.0.1"
+description = "Singer tap for Piwik PRO, built with the Meltano Singer SDK."
+readme = "README.md"
+authors = [{ name = "Noah Leuenberger" }]
+keywords = [
+    "ELT",
+    "Piwik PRO",
+]
+classifiers = [
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+license = "Apache-2.0"
+license-files = [ "LICENSE" ]
+requires-python = ">=3.10"
+dependencies = [
+    "singer-sdk[faker]~=0.53.5",
+    "requests~=2.32.3",
+    "typing-extensions>=4.5.0; python_version < '3.13'",
+]
+
+[project.scripts]
+# CLI declaration
+tap-piwik-pro = 'tap_piwik_pro.tap:TapPiwikPro.cli'
+
+[dependency-groups]
+dev = [
+    { include-group = "test" },
+]
+test = [
+    "pytest>=9",
+    "pytest-github-actions-annotate-failures>=0.3",
+    "singer-sdk[testing]",
+]
+typing = [
+    "mypy>=1.16.0",
+    "ty>=0.0.15",
+    "types-requests",
+]
+
+[tool.pytest]
+addopts = [
+    "--durations=10",
+    "-ra",
+    "--strict-config",
+    "--strict-markers",
+]
+filterwarnings = [
+    "error",
+    "once:No records were available to test:UserWarning",
+]
+log_level = "INFO"
+minversion = "9.0"
+testpaths = [
+    "tests",
+]
+xfail_strict = true
+
+[tool.mypy]
+enable_error_code = [
+    "ignore-without-code",
+    "redundant-expr",
+    "truthy-bool",
+]
+warn_redundant_casts = true
+warn_unreachable = true
+warn_unused_configs = true
+warn_unused_ignores = true
+
+[tool.ty.rules]
+unused-type-ignore-comment = "ignore"
+
+[tool.ruff]
+line-length = 100
+required-version = ">=0.15"
+
+[tool.ruff.lint]
+future-annotations = true
+ignore = [
+    "COM812",  # missing-trailing-comma
+    "CPY001",  # copyright header
+    "D107",  # __init__ docstring
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "D", "PLR2004", "SLF001", "TC002"]
+select = ["ALL"]
+
+[tool.ruff.lint.flake8-annotations]
+allow-star-arg-any = true
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[build-system]
+requires = [
+    "hatchling>=1,<2",
+]
+build-backend = "hatchling.build"
+
+# This configuration can be used to customize tox environments
+[tool.tox]
+min_version = "4.32"
+requires = [
+    "tox>=4.32",
+    "tox-uv",
+]
+env_list = [
+    "typing",
+    "py314",
+    "py313",
+    "py312",
+    "py311",
+    "py310",
+]
+
+[tool.tox.env_run_base]
+runner = "uv-venv-lock-runner"
+pass_env = [
+    "GITHUB_*",
+    "TAP_PIWIK_PRO_*",
+]
+dependency_groups = [ "test" ]
+commands = [ [ "pytest", { replace = "posargs", default = [ "tests" ], extend = true } ] ]
+
+[tool.tox.env.typing]
+dependency_groups = [ "test", "typing" ]
+commands = [
+    [ "mypy", { replace = "posargs", default = [ "tap_piwik_pro", "tests" ], extend = true } ],
+    [ "ty", "check", { replace = "posargs", default = [ "tap_piwik_pro", "tests" ], extend = true } ],
+]
+
+[tool.uv]
+# same cooldown locally and in CI, otherwise `uv sync --locked` sees a different resolver setting
+exclude-newer = "7 days"

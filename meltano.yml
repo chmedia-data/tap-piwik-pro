@@ -1,0 +1,78 @@
+version: 1
+send_anonymous_usage_stats: false
+project_id: "tap-piwik-pro"
+default_environment: test
+requires_meltano: ">=3.7"
+environments:
+- name: test
+plugins:
+  extractors:
+  - name: "tap-piwik-pro"
+    namespace: "tap_piwik_pro"
+    pip_url: -e .
+    capabilities:
+    - state
+    - catalog
+    - discover
+    - about
+    - stream-maps
+    - structured-logging
+    settings:
+    - name: account_host
+      kind: string
+      label: Account Host
+      description: Host of the Piwik PRO account, e.g. example.piwik.pro
+    - name: client_id
+      kind: string
+      label: Client ID
+      description: Client ID of an API key of the account
+    - name: client_secret
+      kind: string
+      label: Client Secret
+      description: Client secret of the API key
+      sensitive: true
+    - name: start_date
+      kind: date_iso8601
+      label: Start Date
+      description: First day to read, in the timezone of each website
+    - name: website_ids
+      kind: array
+      label: Website IDs
+      description: Websites or apps to read raw data for, empty reads all of the account
+    - name: lookback_days
+      kind: integer
+      label: Lookback Days
+      description: Re-read this many days before the bookmark
+      value: 3
+    - name: window_days
+      kind: integer
+      label: Window Days
+      description: Days per raw data request
+      value: 7
+    - name: page_size
+      kind: integer
+      label: Page Size
+      description: Rows per raw data request, at most 100000
+      value: 100000
+    - name: session_columns
+      kind: array
+      label: Session Columns
+      description: Session columns to request, empty uses the preferred list
+    - name: event_columns
+      kind: array
+      label: Event Columns
+      description: Event columns to request, empty uses the preferred list
+    - name: request_interval_seconds
+      kind: number
+      label: Request Interval Seconds
+      description: Minimum gap between HTTP attempts, retries included
+      value: 1.1
+    settings_group_validation:
+    - [account_host, client_id, client_secret, start_date]
+  loaders:
+  - name: target-jsonl
+    variant: andyh1203
+    pip_url: target-jsonl
+    config:
+      destination_path: output
+      do_timestamp_file: true
