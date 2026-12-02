@@ -88,6 +88,14 @@ class TapPiwikPro(Tap):
             description="Event columns to request. Empty uses Piwik PRO's preferred list.",
         ),
         th.Property(
+            "exclude_columns",
+            th.ArrayType(th.StringType),
+            description=(
+                "Glob patterns of columns to leave out of both streams, e.g. "
+                "`*_custom_dimension_*` for unused custom slots."
+            ),
+        ),
+        th.Property(
             "request_interval_seconds",
             th.NumberType(nullable=False),
             default=1.1,

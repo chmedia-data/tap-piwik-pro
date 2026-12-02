@@ -215,6 +215,19 @@ def test_configured_columns_replace_defaults() -> None:
     assert "event_url" not in events.schema["properties"]
 
 
+def test_exclude_columns_drops_matching_columns() -> None:
+    patterns = ["*_custom_dimension_*", "products.*", "sharepoint_*"]
+    events = _stream("events", {"exclude_columns": patterns})
+    names = {column for column, _ in events.columns}
+    assert "event_custom_dimension_1" not in names
+    assert "products.sku" not in names
+    assert "sharepoint_action" not in names
+    assert {"event_type", "event_url"} <= names
+    assert "products_sku" not in events.schema["properties"]
+    body = events.request_body(SITE_A, datetime(2026, 11, 1), datetime(2026, 11, 2), 0)
+    assert {"column_id": "event_custom_dimension_7"} not in body["columns"]
+
+
 def test_sync_reads_all_websites_by_window(api: FakePiwik, monkeypatch: pytest.MonkeyPatch) -> None:
     _freeze_today(monkeypatch, date(2026, 12, 2))
     api.add(SITE_A, "events", date(2026, 11, 28), 2)

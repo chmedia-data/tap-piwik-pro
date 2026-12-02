@@ -62,6 +62,10 @@ plugins:
       kind: array
       label: Event Columns
       description: Event columns to request, empty uses the preferred list
+    - name: exclude_columns
+      kind: array
+      label: Exclude Columns
+      description: Glob patterns of columns to leave out of both streams
     - name: request_interval_seconds
       kind: number
       label: Request Interval Seconds

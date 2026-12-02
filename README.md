@@ -16,7 +16,7 @@ Every raw row carries `website_id`, `account`, the ids the API returns by defaul
 
 ### Columns
 
-By default the tap requests Piwik PRO's preferred session and event column lists from the [Exporter reference](https://developers.piwik.pro/reference/exporter), including personal data such as IP addresses, `browser_fingerprint`, `cookie_id`, `user_id` and location. `tap_piwik_pro/columns.py` holds these lists with the types from the [metrics and dimensions reference](https://developers.piwik.pro/reference/piwik-pro-metrics-dimensions). The settings `session_columns` and `event_columns` replace them; columns the tap has no type for load as variants.
+By default the tap requests Piwik PRO's preferred session and event column lists from the [Exporter reference](https://developers.piwik.pro/reference/exporter), including personal data such as IP addresses, `browser_fingerprint`, `cookie_id`, `user_id` and location. `tap_piwik_pro/columns.py` holds these lists with the types from the [metrics and dimensions reference](https://developers.piwik.pro/reference/piwik-pro-metrics-dimensions). The settings `session_columns` and `event_columns` replace them; columns the tap has no type for load as variants. `exclude_columns` drops columns by glob pattern from either list, for example the 200 custom dimension slots of an account that uses none: every requested column costs time in the API and in the target, also when it is always empty.
 
 Columns are loaded as the API returns them:
 
@@ -54,6 +54,7 @@ Data volume decides the run time, not the rate limit: a request for 20k rows wit
 | `page_size` | `20000` | Rows per raw data request, at most 100000. With the default columns a row has about 330 values, so a larger page needs a lot of memory. |
 | `session_columns` | preferred list | Session columns to request |
 | `event_columns` | preferred list | Event columns to request |
+| `exclude_columns` | | Glob patterns of columns to leave out, e.g. `*_custom_dimension_*` |
 | `request_interval_seconds` | `1.1` | Minimum gap between HTTP attempts |
 
 Settings can come from environment variables (`TAP_PIWIK_PRO_ACCOUNT_HOST`, `TAP_PIWIK_PRO_CLIENT_ID`, ...) with `--config ENV`, see `.env.example`.

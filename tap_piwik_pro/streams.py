@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from datetime import date, datetime, time, timedelta, timezone
+from fnmatch import fnmatchcase
 from typing import TYPE_CHECKING, Any, ClassVar
 from zoneinfo import ZoneInfo
 
@@ -164,12 +165,18 @@ class RawDataStream(PiwikProStream):
 
     @classmethod
     def columns_for(cls, config: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
-        """Columns to request, as (column_id, Piwik PRO type)."""
+        """Columns to request, as (column_id, Piwik PRO type), without excluded ones."""
         configured = config.get(cls.columns_setting)
-        if not configured:
-            return cls.default_columns
-        known = dict(cls.default_columns)
-        return tuple((column, known.get(column, "")) for column in configured)
+        columns = cls.default_columns
+        if configured:
+            known = dict(cls.default_columns)
+            columns = tuple((column, known.get(column, "")) for column in configured)
+        patterns = config.get("exclude_columns") or []
+        return tuple(
+            (column, piwik_type)
+            for column, piwik_type in columns
+            if not any(fnmatchcase(column, pattern) for pattern in patterns)
+        )
 
     @classmethod
     def schema_for(cls, columns: tuple[tuple[str, str], ...]) -> dict[str, Any]:
