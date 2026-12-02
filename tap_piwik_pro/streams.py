@@ -223,7 +223,7 @@ class RawDataStream(PiwikProStream):
             "date_to": last.isoformat(),
             "columns": [{"column_id": column} for column, _ in self.columns],
             "offset": offset,
-            "limit": int(self.config.get("page_size", 100000)),
+            "limit": int(self.config.get("page_size", 20000)),
             "format": "json",
         }
 

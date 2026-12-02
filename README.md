@@ -49,7 +49,7 @@ Rows within a window come unordered, so a bookmark becomes final only when its w
 | `website_ids` | all | Websites or apps to read raw data for |
 | `lookback_days` | `3` | Days before the bookmark to re-read |
 | `window_days` | `7` | Days per raw data request |
-| `page_size` | `100000` | Rows per raw data request |
+| `page_size` | `20000` | Rows per raw data request, at most 100000. With the default columns a row has about 330 values, so a larger page needs a lot of memory. |
 | `session_columns` | preferred list | Session columns to request |
 | `event_columns` | preferred list | Event columns to request |
 | `request_interval_seconds` | `1.1` | Minimum gap between HTTP attempts |

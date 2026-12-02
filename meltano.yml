@@ -53,7 +53,7 @@ plugins:
       kind: integer
       label: Page Size
       description: Rows per raw data request, at most 100000
-      value: 100000
+      value: 20000
     - name: session_columns
       kind: array
       label: Session Columns

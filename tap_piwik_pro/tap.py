@@ -74,8 +74,8 @@ class TapPiwikPro(Tap):
         th.Property(
             "page_size",
             th.IntegerType(nullable=False),
-            default=100000,
-            description="Rows per raw data request, at most 100000.",
+            default=20000,
+            description="Rows per raw data request, at most 100000. Each row holds every requested column.",
         ),
         th.Property(
             "session_columns",
