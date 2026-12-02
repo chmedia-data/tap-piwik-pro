@@ -26,11 +26,13 @@ Columns are loaded as the API returns them:
 
 ## Sync
 
-Each website is one state partition with its own bookmark on `timestamp_utc`. A run reads from the bookmark minus `lookback_days` (or `start_date` without one) to today in the website's timezone, `window_days` days per request. The raw data API says nothing about when a day is final, and sessions stay open for 30 minutes after their last event, so the lookback re-reads the last days and the target replaces rows by key.
+Each website is one state partition with its own bookmark on `timestamp_utc`. A run reads from the bookmark minus `lookback_days` (or `start_date` without one) to the end of today in the website's timezone, `window_days` days per request. The raw data API says nothing about when a day is final, and sessions stay open for 30 minutes after their last event, so the lookback re-reads the last days and the target replaces rows by key.
 
-A request returns at most `page_size` rows (API maximum 100000) and `meta.count`, the total for the window. The raw endpoints have no ordering, so offset pages over the same query may overlap or leave gaps. The tap therefore splits a window that holds more rows than one page into halves until each part fits. Only a single day with more rows than `page_size` falls back to offset paging, with a warning.
+Windows are half-open ranges of local wall time, sent as datetimes (`date_from` inclusive, `date_to` exclusive). A request returns at most `page_size` rows (API maximum 100000) and `meta.count`, the total for the window. The raw endpoints document no ordering, so the tap does not rely on offset pages: a window that holds more rows than one page is halved, into single days and then hours, until each part fits. Only a range under two minutes that still does not fit falls back to offset paging, with a warning. In a test over a 20k-row day, offset pages of 5000 returned exactly the rows of a single request, in the same order.
 
-Rows within a window come unordered, so a bookmark becomes final only when its website is done; an interrupted run restarts that website from the previous bookmark.
+Windows are read in ascending order and each response is sorted by time, so the bookmark advances after every window and an interrupted run (for example the first backfill) resumes where it stopped.
+
+Data volume decides the run time, not the rate limit: a request for 20k rows with the default columns takes about 10 seconds, and a page of 20k rows needs about 1 GB of memory.
 
 ## Rate limits
 

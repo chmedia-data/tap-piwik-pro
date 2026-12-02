@@ -45,16 +45,20 @@ class FakePiwik:
         self.rows: dict[tuple[str, str], dict[date, list[dict]]] = {}
         self.fail_next: list[requests.Response] = []
 
-    def add(self, website_id: str, scope: str, day: date, count: int) -> None:
+    def add(
+        self, website_id: str, scope: str, day: date, count: int, *, spread: bool = True
+    ) -> None:
+        """Add rows to a day, one per hour from 00:30, or all at 10:00 without spread."""
         bucket = self.rows.setdefault((website_id, scope), {}).setdefault(day, [])
-        for i in range(count):
-            n = len(bucket) + i
+        for _ in range(count):
+            n = len(bucket)
+            moment = f"{n % 24:02d}:30:00" if spread else "10:00:00"
             bucket.append(
                 {
                     "session_id": f"{day:%m%d}{n}",
                     "event_id": f"e{day:%m%d}{n}",
                     "visitor_id": "v1",
-                    "timestamp": f"{day.isoformat()}T10:00:{n % 60:02d}",
+                    "timestamp": f"{day.isoformat()}T{moment}",
                     "device_type": [1, "Smartphone"],
                     "event_type": [1, "Page view"],
                     "products.sku": ["A"],
@@ -112,11 +116,15 @@ class FakePiwik:
         return self.raw(scope, body)
 
     def raw(self, scope: str, body: dict) -> requests.Response:
-        first = date.fromisoformat(body["date_from"])
-        last = date.fromisoformat(body["date_to"])
+        # the tap always sends datetimes: date_from inclusive, date_to exclusive
+        start = datetime.fromisoformat(body["date_from"])
+        end = datetime.fromisoformat(body["date_to"])
         days = self.rows.get((body["website_id"], scope), {})
         matched = [
-            row for day, rows in sorted(days.items()) if first <= day <= last for row in rows
+            row
+            for _day, rows in sorted(days.items())
+            for row in rows
+            if start <= datetime.fromisoformat(row["timestamp"]) < end
         ]
         defaults = ["session_id", "visitor_id", "timestamp"]
         if scope == "events":
@@ -227,17 +235,24 @@ def test_sync_reads_all_websites_by_window(api: FakePiwik, monkeypatch: pytest.M
     assert first["event_type"] == [1, "Page view"]
     assert "device_type" not in first
     assert first["products_sku"] == ["A"]
-    assert first["timestamp"] == "2026-11-28T10:00:00"
+    assert first["timestamp"] == "2026-11-28T00:30:00"
     # Zurich is UTC+1 in November
-    assert first["timestamp_utc"] == "2026-11-28T09:00:00+00:00"
+    assert first["timestamp_utc"] == "2026-11-27T23:30:00+00:00"
     sessions = _records(messages, "sessions")
     assert len(sessions) == 1
     assert sessions[0]["device_type"] == [1, "Smartphone"]
     assert sessions[0]["session_total_page_views"] == 3
 
     windows = [(b["date_from"], b["date_to"]) for b in _raw_calls(api, "events")]
-    # 28.11. to 02.12. in windows of 3 days, for both websites
-    assert windows == [("2026-11-28", "2026-11-30"), ("2026-12-01", "2026-12-02")] * 2
+    # 28.11. to the end of 02.12. in windows of 3 days, for both websites
+    assert (
+        windows
+        == [
+            ("2026-11-28T00:00:00", "2026-12-01T00:00:00"),
+            ("2026-12-01T00:00:00", "2026-12-03T00:00:00"),
+        ]
+        * 2
+    )
     # one token for the whole run
     assert api.token_requests == 1
 
@@ -261,24 +276,48 @@ def test_window_with_too_many_rows_splits(api: FakePiwik, monkeypatch: pytest.Mo
     assert len(_records(messages, "events")) == 6
     windows = [(b["date_from"], b["date_to"], b["offset"]) for b in _raw_calls(api, "events")]
     assert windows == [
-        ("2026-11-28", "2026-12-01", 0),
-        ("2026-11-28", "2026-11-29", 0),
-        ("2026-11-28", "2026-11-28", 0),
-        ("2026-11-29", "2026-11-29", 0),
-        ("2026-11-30", "2026-12-01", 0),
+        ("2026-11-28T00:00:00", "2026-12-02T00:00:00", 0),
+        ("2026-11-28T00:00:00", "2026-11-30T00:00:00", 0),
+        ("2026-11-28T00:00:00", "2026-11-29T00:00:00", 0),
+        ("2026-11-29T00:00:00", "2026-11-30T00:00:00", 0),
+        ("2026-11-30T00:00:00", "2026-12-02T00:00:00", 0),
     ]
 
 
-def test_single_day_over_page_size_pages_by_offset(
+def test_large_day_splits_into_hours(api: FakePiwik, monkeypatch: pytest.MonkeyPatch) -> None:
+    _freeze_today(monkeypatch, date(2026, 11, 28))
+    api.add(SITE_A, "events", date(2026, 11, 28), 24)
+
+    messages = _sync(_tap({"website_ids": [SITE_A], "page_size": 7}))
+
+    events = _records(messages, "events")
+    assert len(events) == 24
+    assert len({e["event_id"] for e in events}) == 24
+    calls = _raw_calls(api, "events")
+    assert all(b["offset"] == 0 for b in calls)
+    assert ("2026-11-28T00:00:00", "2026-11-28T12:00:00") in [
+        (b["date_from"], b["date_to"]) for b in calls
+    ]
+
+
+def test_same_minute_over_page_size_pages_by_offset(
     api: FakePiwik, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _freeze_today(monkeypatch, date(2026, 11, 28))
-    api.add(SITE_A, "events", date(2026, 11, 28), 5)
+    api.add(SITE_A, "events", date(2026, 11, 28), 5, spread=False)
 
     messages = _sync(_tap({"website_ids": [SITE_A], "page_size": 2}))
 
-    assert len(_records(messages, "events")) == 5
-    assert [b["offset"] for b in _raw_calls(api, "events")] == [0, 2, 4]
+    events = _records(messages, "events")
+    assert sorted(e["event_id"] for e in events) == [f"e1128{n}" for n in range(5)]
+    calls = _raw_calls(api, "events")
+    # halved down to a range under two minutes around 10:00, then offsets
+    paged = [b for b in calls if b["offset"] > 0]
+    assert [b["offset"] for b in paged] == [2, 4]
+    for body in paged:
+        start = datetime.fromisoformat(body["date_from"])
+        assert datetime.fromisoformat(body["date_to"]) - start < streams.MIN_SPLIT * 2
+        assert start <= datetime(2026, 11, 28, 10) < datetime.fromisoformat(body["date_to"])
 
 
 def test_bookmark_per_website_and_lookback(api: FakePiwik, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -301,14 +340,38 @@ def test_bookmark_per_website_and_lookback(api: FakePiwik, monkeypatch: pytest.M
     messages = _sync(_tap({"lookback_days": 2, "website_ids": [SITE_A]}, state))
 
     # 23:30 UTC is 01.12. in Zurich, minus two days of lookback
-    assert _raw_calls(api, "events")[0]["date_from"] == "2026-11-29"
+    assert _raw_calls(api, "events")[0]["date_from"] == "2026-11-29T00:00:00"
     # sessions has no bookmark and starts at start_date
-    assert _raw_calls(api, "sessions")[0]["date_from"] == "2026-11-28"
+    assert _raw_calls(api, "sessions")[0]["date_from"] == "2026-11-28T00:00:00"
 
     final_state = [m for m in messages if m["type"] == "STATE"][-1]["value"]
     partition = final_state["bookmarks"]["events"]["partitions"][0]
     assert partition["context"] == {"website_id": SITE_A}
-    assert partition["replication_key_value"] == "2026-12-01T09:00:00+00:00"
+    # the row at 00:30 local on 01.12.
+    assert partition["replication_key_value"] == "2026-11-30T23:30:00+00:00"
+
+
+def test_bookmark_advances_after_each_window(
+    api: FakePiwik, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _freeze_today(monkeypatch, date(2026, 12, 1))
+    api.add(SITE_A, "events", date(2026, 11, 28), 3)
+    api.add(SITE_A, "events", date(2026, 11, 30), 2)
+
+    messages = _sync(_tap({"website_ids": [SITE_A], "window_days": 1}))
+
+    bookmarks = []
+    for message in messages:
+        if message["type"] != "STATE" or "events" not in message["value"]["bookmarks"]:
+            continue
+        for partition in message["value"]["bookmarks"]["events"].get("partitions", []):
+            assert "progress_markers" not in partition
+            if value := partition.get("replication_key_value"):
+                bookmarks.append(value)
+    assert bookmarks == sorted(bookmarks)
+    assert bookmarks[-1] == "2026-11-30T00:30:00+00:00"
+    events = _records(messages, "events")
+    assert [e["timestamp_utc"] for e in events] == sorted(e["timestamp_utc"] for e in events)
 
 
 def test_lookback_never_goes_before_start_date() -> None:
@@ -319,9 +382,9 @@ def test_lookback_never_goes_before_start_date() -> None:
 
 def test_request_body_shape() -> None:
     stream = _stream("sessions", {"page_size": 500})
-    body = stream.request_body(SITE_A, date(2026, 11, 1), date(2026, 11, 7), 0)
-    assert body["date_from"] == "2026-11-01"
-    assert body["date_to"] == "2026-11-07"
+    body = stream.request_body(SITE_A, datetime(2026, 11, 1), datetime(2026, 11, 7, 12), 0)
+    assert body["date_from"] == "2026-11-01T00:00:00"
+    assert body["date_to"] == "2026-11-07T12:00:00"
     assert body["limit"] == 500
     assert body["format"] == "json"
     assert {"column_id": "session_entry_url"} in body["columns"]

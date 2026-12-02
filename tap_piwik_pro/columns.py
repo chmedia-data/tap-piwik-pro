@@ -5,13 +5,18 @@ Generated from the preferred session and event scope lists of the Exporter refer
 https://developers.piwik.pro/reference/piwik-pro-metrics-dimensions. Custom slots past the
 ones the reference documents (custom dimensions 6-200, custom variables 6-10, product
 dimensions 6-20) take the type of the documented slots.
+
+Corrected against what the API returned on 2026-12-02, where the reference is wrong:
+`browser_fingerprint` comes as a string (an uint64 does not fit a JSON number), and
+`content_personalization_uuid`, `sharepoint_action` and `sharepoint_object_type` come
+as [id, label] pairs.
 """
 
 from __future__ import annotations
 
 SESSION_COLUMNS: tuple[tuple[str, str], ...] = (
     ("browser_engine", "str"),
-    ("browser_fingerprint", "int"),
+    ("browser_fingerprint", "str"),
     ("browser_language_iso639", "[str, str]"),
     ("browser_name", "[str, str]"),
     ("browser_version", "str"),
@@ -344,7 +349,7 @@ EVENT_COLUMNS: tuple[tuple[str, str], ...] = (
     ("app_currency_conversion_rate", "float"),
     ("content_interaction", "str"),
     ("content_name", "str"),
-    ("content_personalization_uuid", "str"),
+    ("content_personalization_uuid", "[str, str]"),
     ("content_piece", "str"),
     ("content_target", "str"),
     ("currency_conversion_rates_date", "date"),
@@ -657,7 +662,7 @@ EVENT_COLUMNS: tuple[tuple[str, str], ...] = (
     ("search_results_count", "int"),
     ("server_connection_time", "int"),
     ("server_response_time", "int"),
-    ("sharepoint_action", "str"),
+    ("sharepoint_action", "[str, str]"),
     ("sharepoint_author", "str"),
     ("sharepoint_author_department", "str"),
     ("sharepoint_author_display_name", "str"),
@@ -666,7 +671,7 @@ EVENT_COLUMNS: tuple[tuple[str, str], ...] = (
     ("sharepoint_content_type", "str"),
     ("sharepoint_file_type", "str"),
     ("sharepoint_file_url", "str"),
-    ("sharepoint_object_type", "str"),
+    ("sharepoint_object_type", "[str, str]"),
     ("time_on_page", "int"),
     ("timing_dom_interactive", "int"),
     ("timing_event_end", "int"),

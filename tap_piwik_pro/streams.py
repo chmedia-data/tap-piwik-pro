@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import TYPE_CHECKING, Any, ClassVar
 from zoneinfo import ZoneInfo
 
@@ -25,6 +25,8 @@ if TYPE_CHECKING:
     from singer_sdk.pagination import BaseAPIPaginator
 
 APPS_PAGE_SIZE = 1000
+# a window is not split below this; a smaller window over page_size pages by offset
+MIN_SPLIT = timedelta(minutes=1)
 
 # Piwik PRO column types (metrics and dimensions reference) to JSON schema types.
 # Enum dimensions come back as [id, label] pairs and stay arrays.
@@ -129,18 +131,24 @@ class WebsitesStream(PiwikProStream):
 
 
 class RawDataStream(PiwikProStream):
-    """Raw sessions or events of one website, read in date windows.
+    """Raw sessions or events of one website, read in windows of local time.
 
-    Dates are days in the website's timezone. A window that holds more rows than
-    `page_size` is split in halves until it fits, because the raw endpoints have no
-    ordering and offset pages over an unordered result are not guaranteed to be
-    disjoint. Only a single day that still does not fit falls back to offsets.
+    Windows are half-open ranges of wall time in the website's timezone, whole days
+    unless split. A window that holds more rows than `page_size` is halved until it
+    fits, down to `MIN_SPLIT`: the raw endpoints document no ordering, so offset
+    pages over one query are not guaranteed to be disjoint. Only a window that
+    cannot be split further falls back to offsets.
     """
 
     parent_stream_type = WebsitesStream
     replication_key = "timestamp_utc"
-    # rows within a window come unordered, so the bookmark is only final per website
-    is_sorted = False
+    # Windows are disjoint and read in ascending order, and each response is sorted by
+    # time before it is emitted, so the bookmark can advance after every window and an
+    # interrupted backfill resumes where it stopped. Only the offset fallback and the
+    # repeated hour at the end of DST can step back a little; a bookmark that is a bit
+    # low only re-reads rows the target replaces by key, so the order is not enforced.
+    is_sorted = True
+    check_sorted = False
 
     # columns the API returns without being asked for, in addition to timestamp
     id_columns: ClassVar[tuple[str, ...]]
@@ -200,27 +208,30 @@ class RawDataStream(PiwikProStream):
             msg = f"{self.name} needs a website context"
             raise RuntimeError(msg)
         tz = ZoneInfo(str(context.get("timezone") or "UTC"))
-        day = self.first_day(context, tz)
-        last_day = datetime.now(tz).date()
-        window = timedelta(days=max(1, int(self.config.get("window_days", 7))) - 1)
+        first_day = self.first_day(context, tz)
+        # windows are half-open ranges of local wall time, the last one ends tonight
+        start = datetime.combine(first_day, time())
+        stop = datetime.combine(datetime.now(tz).date() + timedelta(days=1), time())
+        window = timedelta(days=max(1, int(self.config.get("window_days", 7))))
         self.logger.info(
             "Reading %s of website %s from %s to %s",
             self.name,
             context["website_id"],
-            day,
-            last_day,
+            start,
+            stop,
         )
-        while day <= last_day:
-            window_end = min(day + window, last_day)
-            yield from self.read_window(context, tz, day, window_end)
-            day = window_end + timedelta(days=1)
+        while start < stop:
+            end = min(start + window, stop)
+            yield from self.read_window(context, tz, start, end)
+            start = end
 
-    def request_body(self, website_id: str, first: date, last: date, offset: int) -> dict:
-        """Body of one raw data request; `date_to` as a date is inclusive."""
+    def request_body(self, website_id: str, start: datetime, end: datetime, offset: int) -> dict:
+        """Body of one raw data request for the local time range [start, end)."""
         return {
             "website_id": website_id,
-            "date_from": first.isoformat(),
-            "date_to": last.isoformat(),
+            # as datetimes, date_from is inclusive and date_to exclusive
+            "date_from": start.isoformat(timespec="seconds"),
+            "date_to": end.isoformat(timespec="seconds"),
             "columns": [{"column_id": column} for column, _ in self.columns],
             "offset": offset,
             "limit": int(self.config.get("page_size", 20000)),
@@ -231,47 +242,49 @@ class RawDataStream(PiwikProStream):
         self,
         context: Context,
         tz: ZoneInfo,
-        first: date,
-        last: date,
+        start: datetime,
+        end: datetime,
     ) -> Iterable[dict[str, Any]]:
-        """Read all rows of the days `first` to `last`, splitting the window if needed."""
+        """Read all rows of [start, end), halving the range while it holds more than a page."""
         website_id = str(context["website_id"])
         page = self.send(
-            "POST", self.path, context, body=self.request_body(website_id, first, last, 0)
+            "POST", self.path, context, body=self.request_body(website_id, start, end, 0)
         )
         rows = page.get("data") or []
         total = int((page.get("meta") or {}).get("count") or 0)
-        if total > len(rows) and first < last:
-            middle = first + (last - first) // 2
+        if total > len(rows) and end - start >= 2 * MIN_SPLIT:
+            middle = start + (end - start) // 2
+            middle = middle.replace(second=0, microsecond=0)
             self.logger.info(
-                "%s of %s from %s to %s has %d rows, splitting the window",
+                "%s of %s from %s to %s has %d rows, splitting at %s",
                 self.name,
                 website_id,
-                first,
-                last,
+                start,
+                end,
                 total,
+                middle,
             )
-            yield from self.read_window(context, tz, first, middle)
-            yield from self.read_window(context, tz, middle + timedelta(days=1), last)
+            yield from self.read_window(context, tz, start, middle)
+            yield from self.read_window(context, tz, middle, end)
             return
 
         self.logger.info(
-            "%s of %s from %s to %s: %d rows", self.name, website_id, first, last, total
+            "%s of %s from %s to %s: %d rows", self.name, website_id, start, end, total
         )
         yield from self.records(page, context, tz)
         offset = len(rows)
         if offset < total:
             self.logger.warning(
-                "%s of %s on %s has %d rows, more than page_size; paging by offset, which the "
-                "API does not order, so rows may repeat or go missing across pages",
+                "%s of %s from %s to %s has %d rows, more than page_size; paging by offset",
                 self.name,
                 website_id,
-                first,
+                start,
+                end,
                 total,
             )
         while 0 < offset < total:
             page = self.send(
-                "POST", self.path, context, body=self.request_body(website_id, first, last, offset)
+                "POST", self.path, context, body=self.request_body(website_id, start, end, offset)
             )
             rows = page.get("data") or []
             if not rows:
@@ -287,12 +300,15 @@ class RawDataStream(PiwikProStream):
     ) -> Iterable[dict[str, Any]]:
         """Turn the rows of a `format: json` response into records keyed by column."""
         names = [property_name(c) for c in (page.get("meta") or {}).get("columns") or []]
+        records = []
         for row in page.get("data") or []:
             record = dict(zip(names, row, strict=False))
             record["website_id"] = context["website_id"]
             record["account"] = self.account
             record["timestamp_utc"] = to_utc(record.get("timestamp"), tz)
-            yield record
+            records.append(record)
+        records.sort(key=lambda record: record["timestamp_utc"] or "")
+        yield from records
 
 
 def to_utc(value: object, tz: ZoneInfo) -> str | None:
